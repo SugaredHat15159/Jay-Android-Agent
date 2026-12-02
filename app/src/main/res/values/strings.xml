@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">JAY</string>
     <string name="settings">JAY settings</string>
+    <string name="share_label">JAY overlay</string>
 </resources>

@@ -23,6 +23,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.TextView
 
 /** JAY's dashboard in a WebView, with a thin status bar showing the MQTT link. */
@@ -86,6 +87,7 @@ class MainActivity : Activity() {
         bar.addView(dot, LinearLayout.LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(10) })
         statusText = TextView(this).apply { setTextColor(Color.parseColor("#c9ced8")); textSize = 13f; maxLines = 1 }
         bar.addView(statusText, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        bar.addView(barButton("▣") { traceMenu(it) })
         bar.addView(barButton("↻") { web.reload() })
         bar.addView(barButton("⚙") { startActivity(Intent(this, SettingsActivity::class.java)) })
         root.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, dp(44)))
@@ -112,14 +114,34 @@ class MainActivity : Activity() {
         return root
     }
 
-    private fun barButton(label: String, onClick: () -> Unit) = TextView(this).apply {
+    /** Tracing overlay menu: clipboard image, gallery, last image, close. */
+    private fun traceMenu(anchor: View) {
+        val m = PopupMenu(this, anchor)
+        m.menu.add(0, 1, 0, "Trace: clipboard image")
+        m.menu.add(0, 2, 1, "Trace: pick an image…")
+        m.menu.add(0, 3, 2, "Trace: last image")
+        m.menu.add(0, 4, 3, "Close overlay")
+        m.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> startActivity(Intent(this, PickImageActivity::class.java)
+                    .putExtra(PickImageActivity.EXTRA_MODE, PickImageActivity.MODE_CLIPBOARD))
+                2 -> startActivity(Intent(this, PickImageActivity::class.java))
+                3 -> JayService.overlay(this, JayService.OV_SHOW)
+                4 -> JayService.overlay(this, JayService.OV_CLOSE)
+            }
+            true
+        }
+        m.show()
+    }
+
+    private fun barButton(label: String, onClick: (View) -> Unit) = TextView(this).apply {
         text = label
         textSize = 20f
         setTextColor(Color.parseColor("#c9ced8"))
         gravity = Gravity.CENTER
         setPadding(dp(14), 0, dp(14), 0)
         isClickable = true
-        setOnClickListener { onClick() }
+        setOnClickListener { onClick(it) }
         layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT)
     }
 

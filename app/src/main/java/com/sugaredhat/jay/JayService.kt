@@ -26,8 +26,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
  * Foreground service that keeps the tablet on JAY's MQTT bus: connection, 30 s presence
@@ -38,6 +41,7 @@ class JayService : Service() {
     private var link: MqttLink? = null
     private var linkJob: Job? = null
     @Volatile private var screenOffSince = 0L
+    private val trace by lazy { TraceOverlay(this) }
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -64,12 +68,21 @@ class JayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         goForeground(Jay.status)
+        if (intent?.action == ACTION_OVERLAY) {
+            val res = when (intent!!.getStringExtra(EXTRA_OP)) {
+                OV_SHOW -> trace.showLast()
+                OV_CLOSE -> { trace.close(); "closed" }
+                else -> "?"
+            }
+            Jay.log("Overlay: $res")
+        }
         if (intent?.action == ACTION_RESTART || linkJob?.isActive != true) restartLink()
         return START_STICKY
     }
 
     override fun onDestroy() {
         Jay.unlisten(statusListener)
+        trace.close()
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) { }
         val l = link
         link = null
@@ -146,6 +159,25 @@ class JayService : Service() {
             when (act) {
                 "open_url" -> openUrl(a.optString("url"))
                 "clipboard_set" -> clipboardIn(a, from)
+                "overlay_clipboard", "overlay_toggle" ->
+                    if (act == "overlay_toggle" && trace.isShowing) { trace.close(); true to "overlay closed" }
+                    else if (TraceOverlay.currentFile(this).exists()) true to trace.showLast()
+                    else false to "Android doesn't let JAY read the tablet's clipboard in the background — share the image to \"JAY overlay\" instead"
+                "overlay_image", "overlay_file" -> overlayFromUrl(a.optString("url").ifEmpty { a.optString("path") })
+                "overlay_opacity" -> {
+                    val v = a.optDouble("value", a.optDouble("opacity", 50.0)).toFloat()
+                    trace.setOpacity(if (v > 1f) v / 100f else v)
+                    true to "opacity ${(trace.opacity * 100).toInt()}%"
+                }
+                "overlay_lock" -> {
+                    if (!trace.isShowing) false to "no overlay open"
+                    else {
+                        val l = a.opt("locked")
+                        trace.setLocked(if (l == null || l == "toggle") !trace.locked else (l == true || l.toString().lowercase() in setOf("true", "1", "yes", "on")))
+                        true to (if (trace.locked) "locked" else "unlocked")
+                    }
+                }
+                "overlay_close" -> { trace.close(); true to "closed" }
                 "show_text" -> {
                     notifyText(a.optString("title").ifEmpty { "JAY" }, a.optString("text"))
                     true to "shown"
@@ -171,18 +203,46 @@ class JayService : Service() {
     private fun clipboardIn(a: JSONObject, from: String): Pair<Boolean, String> {
         val img = a.optString("image")
         if (img.isNotEmpty()) {
-            val bytes = Base64.decode(img, Base64.DEFAULT)
-            val dir = File(filesDir, "overlay").apply { mkdirs() }
-            File(dir, "incoming.png").writeBytes(bytes)
-            // Phase 1 step 2 puts this straight on the tracing overlay.
-            notifyText("Image from $from", "Saved for the tracing overlay (${bytes.size / 1024} KB).")
-            return true to "image received (${bytes.size / 1024} KB)"
+            scope.launch {
+                val f = TraceOverlay.currentFile(this@JayService)
+                val bytes = Base64.decode(img, Base64.DEFAULT)
+                File(f.parentFile, "incoming.tmp").apply { writeBytes(bytes); renameTo(f) }
+                withContext(Dispatchers.Main) {
+                    val res = trace.show(f)
+                    Jay.log("Image from $from (${bytes.size / 1024} KB) → $res")
+                }
+            }
+            return true to "putting it on the tablet's overlay"
         }
         val text = a.optString("text")
         if (text.isEmpty()) return false to "nothing to paste"
         getSystemService(ClipboardManager::class.java)!!.setPrimaryClip(ClipData.newPlainText("JAY", text))
         notifyText("Clipboard from $from", text.take(200))
         return true to "copied ${text.length} chars"
+    }
+
+    /** overlay_image {url}: download, then show. A PC file path means nothing here. */
+    private fun overlayFromUrl(src: String): Pair<Boolean, String> {
+        if (!src.startsWith("http://") && !src.startsWith("https://")) {
+            return false to "send an image or a link — the tablet can't open a PC file path"
+        }
+        scope.launch {
+            val res = try {
+                val c = (URL(src).openConnection() as HttpURLConnection).apply { connectTimeout = 15_000; readTimeout = 30_000 }
+                val f = TraceOverlay.currentFile(this@JayService)
+                val tmp = File(f.parentFile, "incoming.tmp")
+                try {
+                    if (c.responseCode != 200) throw IllegalStateException("HTTP ${c.responseCode}")
+                    c.inputStream.use { inp -> tmp.outputStream().use { inp.copyTo(it) } }
+                } finally { c.disconnect() }
+                tmp.renameTo(f)
+                withContext(Dispatchers.Main) { trace.show(f) }
+            } catch (e: Exception) {
+                "couldn't load it: ${e.message}"
+            }
+            Jay.log("Overlay from link → $res")
+        }
+        return true to "loading image"
     }
 
     private fun system(op: String): Pair<Boolean, String> = when (op) {
@@ -234,6 +294,14 @@ class JayService : Service() {
     companion object {
         const val NOTIF_STATUS = 1
         const val ACTION_RESTART = "com.sugaredhat.jay.RESTART"
+        const val ACTION_OVERLAY = "com.sugaredhat.jay.OVERLAY"
+        const val EXTRA_OP = "op"
+        const val OV_SHOW = "show"
+        const val OV_CLOSE = "close"
+
+        fun overlay(ctx: Context, op: String) {
+            ctx.startForegroundService(Intent(ctx, JayService::class.java).setAction(ACTION_OVERLAY).putExtra(EXTRA_OP, op))
+        }
 
         fun start(ctx: Context, restart: Boolean = false) {
             val i = Intent(ctx, JayService::class.java)

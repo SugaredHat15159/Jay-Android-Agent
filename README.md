@@ -12,6 +12,15 @@ It joins JAY's MQTT bus as one more agent (default name `tablet`), the same way 
   `show_text`, `system {op: battery}`; anything else answers "not supported yet"
 - Self-update from GitHub releases
 
+## Phase 1, step 2 — tracing overlay (v0.2.0)
+- See-through image over any app, with a small draggable control bubble
+  - tap the bubble → opacity slider, Lock/Unlock, Fit, Flip, Image…, ✕; long-press the bubble = lock/unlock
+  - unlocked: drag to move, pinch to zoom/rotate, double-tap to fit
+  - locked: touches and the S Pen go to the app underneath (Android caps a pass-through overlay at ~80 % opacity)
+- Image sources: a PC's "send my clipboard to the tablet" (opens automatically), Share → **JAY overlay**,
+  the ▣ menu in the app (clipboard image, pick an image, last image)
+- MQTT: `overlay_image {url}`, `overlay_opacity {value}`, `overlay_lock {locked}`, `overlay_close`, `overlay_toggle`
+
 ## Install
 1. Install **Tailscale** on the tablet and sign in to the same tailnet.
 2. Download the APK from the latest release, open it, allow "install unknown apps" for your browser/Files.
