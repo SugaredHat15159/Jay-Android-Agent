@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Jay" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#ff7a1a</item>
+        <item name="android:colorAccent">#ff7a1a</item>
+        <item name="android:windowBackground">#0d0f14</item>
+        <item name="android:statusBarColor">#0d0f14</item>
+        <item name="android:navigationBarColor">#0d0f14</item>
+    </style>
+</resources>
