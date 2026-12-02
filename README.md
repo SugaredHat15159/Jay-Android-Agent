@@ -21,6 +21,14 @@ It joins JAY's MQTT bus as one more agent (default name `tablet`), the same way 
   the ▣ menu in the app (clipboard image, pick an image, last image)
 - MQTT: `overlay_image {url}`, `overlay_opacity {value}`, `overlay_lock {locked}`, `overlay_close`, `overlay_toggle`
 
+## v0.3.0 — a real tablet app
+- Side menu: **Home** (status, quick actions, recent images/boards, send clipboard to a PC), **Dashboard**, **Trace**, **Boards**, Settings
+- **Whiteboard**: S Pen pressure, pen / marker / eraser (pen side button or eraser end erases), 8 colours, 4 sizes,
+  undo/redo, paper (white / dark / grid / dots), pen-only palm rejection, save to Gallery, share, send to a PC, "Trace it"
+- **Draw over screen**: see-through whiteboard over any app, lock to pass touches through; auto-saved to Boards on close
+- Image history for the tracing overlay; Quick Settings tiles **Trace** and **Whiteboard**; Trace / Whiteboard / Close buttons on the notification
+- PC `whiteboard` command opens draw-over-screen on the tablet; setting to ask before auto-opening PC images
+
 ## Install
 1. Install **Tailscale** on the tablet and sign in to the same tailnet.
 2. Download the APK from the latest release, open it, allow "install unknown apps" for your browser/Files.

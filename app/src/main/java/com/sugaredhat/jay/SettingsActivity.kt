@@ -17,6 +17,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
@@ -53,6 +54,15 @@ class SettingsActivity : Activity() {
         name = field(col, "Device name (\"…on the tablet\")", p.name)
         dashboard = field(col, "Dashboard URL", p.dashboardUrl, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
         col.addView(button("Save and connect") { save() })
+
+        col.addView(header("Overlay"))
+        col.addView(Switch(this).apply {
+            text = "Put images sent from a PC straight onto the overlay"
+            setTextColor(Color.parseColor("#c9ced8"))
+            isChecked = p.autoOpen
+            setOnCheckedChangeListener { _, on -> Prefs(this@SettingsActivity).autoOpen = on }
+            setPadding(0, dp(8), 0, dp(8))
+        })
 
         col.addView(header("Permissions"))
         permsText = text("").also { col.addView(it) }

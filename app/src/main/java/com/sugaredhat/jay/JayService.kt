@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -42,6 +43,7 @@ class JayService : Service() {
     private var linkJob: Job? = null
     @Volatile private var screenOffSince = 0L
     private val trace by lazy { TraceOverlay(this) }
+    private val board by lazy { BoardOverlay(this) }
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -71,7 +73,19 @@ class JayService : Service() {
         if (intent?.action == ACTION_OVERLAY) {
             val res = when (intent!!.getStringExtra(EXTRA_OP)) {
                 OV_SHOW -> trace.showLast()
+                OV_SHOW_NEW -> trace.show(TraceOverlay.currentFile(this), remember = true)
+                OV_TOGGLE -> when {
+                    trace.isShowing -> { trace.close(); "closed" }
+                    TraceOverlay.currentFile(this).exists() -> trace.showLast()
+                    else -> {
+                        startActivity(Intent(this, PickImageActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        "pick an image"
+                    }
+                }
                 OV_CLOSE -> { trace.close(); "closed" }
+                OV_BOARD -> board.open()
+                OV_BOARD_TOGGLE -> board.toggle()
+                OV_CLOSE_ALL -> { trace.close(); board.close(); "all closed" }
                 else -> "?"
             }
             Jay.log("Overlay: $res")
@@ -83,6 +97,8 @@ class JayService : Service() {
     override fun onDestroy() {
         Jay.unlisten(statusListener)
         trace.close()
+        board.close()
+        Jay.link = null
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) { }
         val l = link
         link = null
@@ -107,6 +123,7 @@ class JayService : Service() {
                 scope.launch(Dispatchers.Main) { handleCommand(cmd) }
             }
             link = l
+            Jay.link = l
             l.connectBlocking()
             while (isActive) {
                 heartbeat()
@@ -177,7 +194,15 @@ class JayService : Service() {
                         true to (if (trace.locked) "locked" else "unlocked")
                     }
                 }
-                "overlay_close" -> { trace.close(); true to "closed" }
+                "overlay_close" -> {
+                    when (a.optString("which", "all").lowercase()) {
+                        "whiteboard", "board" -> board.close()
+                        "image", "overlay" -> trace.close()
+                        else -> { trace.close(); board.close() }
+                    }
+                    true to "closed"
+                }
+                "whiteboard" -> true to board.open()
                 "show_text" -> {
                     notifyText(a.optString("title").ifEmpty { "JAY" }, a.optString("text"))
                     true to "shown"
@@ -208,11 +233,15 @@ class JayService : Service() {
                 val bytes = Base64.decode(img, Base64.DEFAULT)
                 File(f.parentFile, "incoming.tmp").apply { writeBytes(bytes); renameTo(f) }
                 withContext(Dispatchers.Main) {
-                    val res = trace.show(f)
+                    val res = if (Prefs(this@JayService).autoOpen) trace.show(f) else {
+                        ImageStore.add(this@JayService, f)
+                        notifyText("Image from $from", "Tap to put it on the tracing overlay.", overlayIntent(OV_SHOW, 3))
+                        "saved — tap the notification to trace it"
+                    }
                     Jay.log("Image from $from (${bytes.size / 1024} KB) → $res")
                 }
             }
-            return true to "putting it on the tablet's overlay"
+            return true to "sent to the tablet"
         }
         val text = a.optString("text")
         if (text.isEmpty()) return false to "nothing to paste"
@@ -258,12 +287,16 @@ class JayService : Service() {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val icon = Icon.createWithResource(this, R.drawable.ic_stat_jay)
         val n = Notification.Builder(this, JayApp.CH_STATUS)
             .setSmallIcon(R.drawable.ic_stat_jay)
             .setContentTitle(if (Jay.connected) "JAY · ${Prefs(this).name}" else "JAY · offline")
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
+            .addAction(Notification.Action.Builder(icon, "Trace", overlayIntent(OV_TOGGLE, 10)).build())
+            .addAction(Notification.Action.Builder(icon, "Whiteboard", overlayIntent(OV_BOARD_TOGGLE, 11)).build())
+            .addAction(Notification.Action.Builder(icon, "Close overlays", overlayIntent(OV_CLOSE_ALL, 12)).build())
             .build()
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIF_STATUS, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -273,8 +306,13 @@ class JayService : Service() {
     }
 
     private var nextNotif = 100
-    private fun notifyText(title: String, text: String) {
-        val open = PendingIntent.getActivity(
+    private fun overlayIntent(op: String, req: Int): PendingIntent = PendingIntent.getForegroundService(
+        this, req, Intent(this, JayService::class.java).setAction(ACTION_OVERLAY).putExtra(EXTRA_OP, op),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    private fun notifyText(title: String, text: String, tap: PendingIntent? = null) {
+        val open = tap ?: PendingIntent.getActivity(
             this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = Notification.Builder(this, JayApp.CH_EVENTS)
@@ -297,7 +335,12 @@ class JayService : Service() {
         const val ACTION_OVERLAY = "com.sugaredhat.jay.OVERLAY"
         const val EXTRA_OP = "op"
         const val OV_SHOW = "show"
+        const val OV_SHOW_NEW = "show_new"
+        const val OV_TOGGLE = "toggle"
         const val OV_CLOSE = "close"
+        const val OV_BOARD = "board"
+        const val OV_BOARD_TOGGLE = "board_toggle"
+        const val OV_CLOSE_ALL = "close_all"
 
         fun overlay(ctx: Context, op: String) {
             ctx.startForegroundService(Intent(ctx, JayService::class.java).setAction(ACTION_OVERLAY).putExtra(EXTRA_OP, op))

@@ -69,7 +69,7 @@ class PickImageActivity : Activity() {
             val tmp = java.io.File(out.parentFile, "incoming.tmp")
             contentResolver.openInputStream(uri)!!.use { inp -> tmp.outputStream().use { inp.copyTo(it) } }
             if (!tmp.renameTo(out)) { tmp.copyTo(out, overwrite = true); tmp.delete() }
-            JayService.overlay(this, JayService.OV_SHOW)
+            JayService.overlay(this, JayService.OV_SHOW_NEW)
         } catch (e: Exception) {
             toast("Couldn't open that image: ${e.message}")
         }

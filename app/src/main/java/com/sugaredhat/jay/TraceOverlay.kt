@@ -10,7 +10,6 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
 import android.hardware.input.InputManager
 import android.os.Build
 import android.provider.Settings
@@ -18,8 +17,6 @@ import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -47,10 +44,7 @@ class TraceOverlay(private val ctx: Context) {
 
     private var imageView: TraceView? = null
     private var imageParams: WindowManager.LayoutParams? = null
-    private var bubble: LinearLayout? = null
-    private var bubbleParams: WindowManager.LayoutParams? = null
-    private lateinit var bubbleDot: TextView
-    private lateinit var panel: LinearLayout
+    private val controls = FloatingControls(ctx, wm, "bubble", Ui.dp(ctx, 140))
     private lateinit var seek: SeekBar
     private lateinit var seekLabel: TextView
     private lateinit var lockButton: TextView
@@ -61,13 +55,16 @@ class TraceOverlay(private val ctx: Context) {
 
     val isShowing get() = imageView != null
 
-    /** Show [file] on the overlay (replacing any current image), unlocked and fitted. */
-    fun show(file: File): String {
+    init { buildPanel() }
+
+    /** Show [file] on the overlay (replacing any current image), unlocked and fitted. [remember] adds it to history. */
+    fun show(file: File, remember: Boolean = true): String {
         if (!Settings.canDrawOverlays(ctx)) {
             openPermission()
             return "JAY needs 'draw over other apps' — opened the setting"
         }
         val bmp = decode(file) ?: return "couldn't read that image"
+        if (remember) ImageStore.add(ctx, file)
         if (imageView == null) addWindows()
         imageView!!.setImage(bmp)
         setLocked(false)
@@ -76,18 +73,19 @@ class TraceOverlay(private val ctx: Context) {
         return "on the overlay"
     }
 
-    /** Re-show the last image if there is one. */
+    /** Re-show the current image if there is one. */
     fun showLast(): String {
         val f = currentFile(ctx)
-        return if (f.exists()) show(f) else "no image yet"
+        return if (f.exists()) show(f, remember = false) else "no image yet"
     }
 
     fun close() {
         imageView?.let { safeRemove(it) }
-        bubble?.let { safeRemove(it) }
+        controls.detach()
         imageView?.recycle()
-        imageView = null; bubble = null; imageParams = null; bubbleParams = null
+        imageView = null; imageParams = null
         locked = false
+        Jay.traceOn = false; Jay.changed()
     }
 
     fun setOpacity(v: Float) {
@@ -102,7 +100,7 @@ class TraceOverlay(private val ctx: Context) {
         p.flags = if (want) p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         else p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         applyOpacity()
-        if (want) panel.visibility = View.GONE
+        if (want) controls.hidePanel()
         renderBubble()
     }
 
@@ -110,12 +108,11 @@ class TraceOverlay(private val ctx: Context) {
     fun flip() = imageView?.flip()
 
     // ── windows ───────────────────────────────────────────────────────────────
-    private val overlayType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-
     private fun addWindows() {
         val v = TraceView(ctx)
         val ip = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, overlayType,
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
@@ -128,36 +125,19 @@ class TraceOverlay(private val ctx: Context) {
         }
         wm.addView(v, ip)
         imageView = v; imageParams = ip
-
-        val b = buildBubble()
-        val bp = WindowManager.LayoutParams(
-            WRAP_CONTENT, WRAP_CONTENT, overlayType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = prefs.getInt("bubble_x", dp(16)); y = prefs.getInt("bubble_y", dp(140))
-        }
-        wm.addView(b, bp)
-        bubble = b; bubbleParams = bp
+        controls.attach()
         renderBubble()
+        Jay.traceOn = true; Jay.changed()
     }
 
     private fun applyOpacity() {
         val p = imageParams ?: return
-        val shown = if (locked) min(opacity, maxPassThrough()) else opacity
+        val shown = if (locked) min(opacity, maxPassThrough(ctx)) else opacity
         p.alpha = shown
         imageView?.let { wm.updateViewLayout(it, p) }
-        if (::seekLabel.isInitialized) {
-            seekLabel.text = if (locked && opacity > shown) "Opacity ${pct(shown)} (max while locked)" else "Opacity ${pct(opacity)}"
-            if (seek.progress != pct0(opacity)) seek.progress = pct0(opacity)
-        }
+        seekLabel.text = if (locked && opacity > shown) "Opacity ${pct(shown)} (max while locked)" else "Opacity ${pct(opacity)}"
+        if (seek.progress != pct0(opacity)) seek.progress = pct0(opacity)
     }
-
-    private fun maxPassThrough(): Float =
-        if (Build.VERSION.SDK_INT >= 31) {
-            ctx.getSystemService(InputManager::class.java)?.maximumObscuringOpacityForTouch?.minus(0.01f) ?: 0.79f
-        } else 1f
 
     private fun safeRemove(v: View) = try { wm.removeView(v) } catch (_: Exception) { }
 
@@ -168,28 +148,9 @@ class TraceOverlay(private val ctx: Context) {
     }
 
     // ── control bubble ────────────────────────────────────────────────────────
-    @SuppressLint("ClickableViewAccessibility")
-    private fun buildBubble(): LinearLayout {
-        val root = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-
-        bubbleDot = TextView(ctx).apply {
-            gravity = Gravity.CENTER
-            textSize = 20f
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL }
-            elevation = dp(4).toFloat()
-        }
-        root.addView(bubbleDot, LinearLayout.LayoutParams(dp(52), dp(52)))
-        bubbleDot.setOnTouchListener(BubbleDrag())
-
-        panel = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(10), dp(14), dp(12))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#ee151821"))
-            }
-            visibility = View.GONE
-        }
+    private fun buildPanel() {
+        controls.onLongPress = { setLocked(!locked) }
+        val panel = controls.panel
         seekLabel = TextView(ctx).apply { setTextColor(Color.parseColor("#c9ced8")); textSize = 13f }
         panel.addView(seekLabel)
         seek = SeekBar(ctx).apply {
@@ -203,85 +164,37 @@ class TraceOverlay(private val ctx: Context) {
                 override fun onStopTrackingTouch(s: SeekBar) {}
             })
         }
-        panel.addView(seek, LinearLayout.LayoutParams(dp(260), WRAP_CONTENT))
+        panel.addView(seek, LinearLayout.LayoutParams(Ui.dp(ctx, 280), LinearLayout.LayoutParams.WRAP_CONTENT))
 
-        val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        lockButton = chip("Lock") { setLocked(!locked) }
+        val row = controls.addRow()
+        lockButton = Ui.chip(ctx, "Lock") { setLocked(!locked) }
         row.addView(lockButton)
-        row.addView(chip("Fit") { fit() })
-        row.addView(chip("Flip") { flip() })
-        row.addView(chip("Image…") {
+        row.addView(Ui.chip(ctx, "Fit") { fit() })
+        row.addView(Ui.chip(ctx, "Flip") { flip() })
+        row.addView(Ui.chip(ctx, "Image…") {
             ctx.startActivity(Intent(ctx, PickImageActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         })
-        row.addView(chip("✕") { close() })
-        panel.addView(row)
-
-        root.addView(panel, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(6) })
-        applyOpacity()
-        return root
-    }
-
-    private fun chip(label: String, onClick: () -> Unit) = TextView(ctx).apply {
-        text = label
-        textSize = 14f
-        setTextColor(Color.WHITE)
-        setPadding(dp(12), dp(8), dp(12), dp(8))
-        background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(Color.parseColor("#2a2f3a")) }
-        layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(6); topMargin = dp(6) }
-        setOnClickListener { onClick() }
+        row.addView(Ui.chip(ctx, "✕") { close() })
+        seekLabel.text = "Opacity ${pct(opacity)}"
     }
 
     private fun renderBubble() {
-        if (bubble == null) return
-        bubbleDot.text = if (locked) "🔒" else "✥"
-        (bubbleDot.background as GradientDrawable).setColor(
-            if (locked) Color.parseColor("#cc3a3f4b") else Jay.personaColor,
-        )
+        controls.setDot(if (locked) "🔒" else "▣", if (locked) Color.parseColor("#cc3a3f4b") else Jay.personaColor)
         lockButton.text = if (locked) "Unlock" else "Lock"
     }
 
-    /** Drag the bubble anywhere; tap opens the panel; long-press toggles the lock. */
-    private inner class BubbleDrag : View.OnTouchListener {
-        private var downX = 0f; private var downY = 0f; private var startX = 0; private var startY = 0
-        private var moved = false; private var downAt = 0L
-        private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
-
-        @SuppressLint("ClickableViewAccessibility")
-        override fun onTouch(v: View, e: MotionEvent): Boolean {
-            val p = bubbleParams ?: return false
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = e.rawX; downY = e.rawY; startX = p.x; startY = p.y; moved = false; downAt = e.eventTime
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = e.rawX - downX; val dy = e.rawY - downY
-                    if (!moved && hypot(dx, dy) > slop) moved = true
-                    if (moved) {
-                        p.x = startX + dx.toInt(); p.y = startY + dy.toInt()
-                        bubble?.let { wm.updateViewLayout(it, p) }
-                    }
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (moved) {
-                        prefs.edit().putInt("bubble_x", p.x).putInt("bubble_y", p.y).apply()
-                    } else if (e.eventTime - downAt > ViewConfiguration.getLongPressTimeout()) {
-                        setLocked(!locked)
-                    } else {
-                        panel.visibility = if (panel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-                    }
-                }
-            }
-            return true
-        }
-    }
-
     // ── helpers ───────────────────────────────────────────────────────────────
-    private fun dp(v: Int) = (v * ctx.resources.displayMetrics.density).toInt()
     private fun pct0(f: Float) = (f * 100).toInt()
     private fun pct(f: Float) = "${pct0(f)}%"
 
     companion object {
         fun currentFile(ctx: Context) = File(File(ctx.filesDir, "overlay").apply { mkdirs() }, "current.img")
+
+        /** Android 12+ only passes touches through an overlay window at most this opaque. */
+        fun maxPassThrough(ctx: Context): Float =
+            if (Build.VERSION.SDK_INT >= 31) {
+                ctx.getSystemService(InputManager::class.java)?.maximumObscuringOpacityForTouch?.minus(0.01f) ?: 0.79f
+            } else 1f
 
         /** Decode, shrinking huge images so the overlay never runs out of memory. */
         fun decode(f: File, maxSide: Int = 4096): Bitmap? {

@@ -32,6 +32,10 @@ class Prefs(ctx: Context) {
     var dashboardUrl: String
         get() = sp.getString("dashboard", DEFAULT_DASHBOARD)!!.trim()
         set(v) = sp.edit().putString("dashboard", v.trim()).apply()
+    /** Images sent from a PC go straight onto the overlay (otherwise: a notification to tap). */
+    var autoOpen: Boolean
+        get() = sp.getBoolean("auto_open", true)
+        set(v) = sp.edit().putBoolean("auto_open", v).apply()
     var lastUpdateCheck: Long
         get() = sp.getLong("last_update_check", 0L)
         set(v) = sp.edit().putLong("last_update_check", v).apply()
@@ -55,6 +59,13 @@ object Jay {
     @Volatile var personaName = "Jay"; private set
     @Volatile var personaColor = Color.parseColor("#ff7a1a"); private set
     @Volatile var peers: Map<String, Boolean> = emptyMap(); private set
+    /** The live MQTT link (null while disconnected / not configured). */
+    @Volatile var link: MqttLink? = null
+    /** Which floating overlays are open (for the quick-settings tiles and the home screen). */
+    @Volatile var traceOn = false
+    @Volatile var boardOn = false
+
+    fun changed() = fire()
 
     private val logLines = ArrayDeque<String>()
 

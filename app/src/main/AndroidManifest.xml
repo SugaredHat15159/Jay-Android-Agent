@@ -57,6 +57,34 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".WhiteboardActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false"
+            android:label="Whiteboard" />
+
+        <service
+            android:name=".TraceTile"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_trace"
+            android:label="Trace"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".BoardTile"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_board"
+            android:label="Whiteboard"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <service
             android:name=".JayService"
             android:exported="false"

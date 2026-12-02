@@ -11,9 +11,10 @@ class JayApp : Application() {
     override fun onCreate() {
         super.onCreate()
         val nm = getSystemService(NotificationManager::class.java)!!
+        nm.deleteNotificationChannel("status")
         nm.createNotificationChannel(
-            NotificationChannel(CH_STATUS, "Connection", NotificationManager.IMPORTANCE_MIN).apply {
-                description = "Keeps JAY connected in the background"
+            NotificationChannel(CH_STATUS, "Connection & shortcuts", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Keeps JAY connected; Trace / Whiteboard buttons"
                 setShowBadge(false)
             },
         )
@@ -25,7 +26,7 @@ class JayApp : Application() {
     }
 
     companion object {
-        const val CH_STATUS = "status"
+        const val CH_STATUS = "status_v2"
         const val CH_EVENTS = "events"
     }
 }
