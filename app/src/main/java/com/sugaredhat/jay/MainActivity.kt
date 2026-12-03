@@ -70,6 +70,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(buildShell())
         askStartupPermissions()
+        Updater.announceIfUpdated(this)
         val p = Prefs(this)
         if (p.configured) JayService.start(this) else startActivity(Intent(this, SettingsActivity::class.java))
         show(savedInstanceState?.getString("page") ?: getSharedPreferences("ui", MODE_PRIVATE).getString("page", PAGE_HOME)!!)

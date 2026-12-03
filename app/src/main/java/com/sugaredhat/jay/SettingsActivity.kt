@@ -157,7 +157,7 @@ class SettingsActivity : Activity() {
             text = label; textSize = 12f; setTextColor(Color.parseColor("#9aa1ad")); setPadding(0, dp(10), 0, 0)
         })
         return EditText(this).apply {
-            setText(value); inputType = type; setSingleLine(true)
+            setSingleLine(true); setText(value); inputType = type
             setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
         }.also { parent.addView(it) }

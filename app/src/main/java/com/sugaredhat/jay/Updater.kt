@@ -1,15 +1,10 @@
 package com.sugaredhat.jay
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageInstaller
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import org.json.JSONObject
@@ -77,7 +72,11 @@ object Updater {
         return false
     }
 
-    @SuppressLint("UnspecifiedImmutableFlag")
+    /**
+     * Download, then hand the APK to Android's own "Update this app?" screen via [ApkProvider].
+     * (Installing through a PackageInstaller session from inside the app is refused on newer Android
+     * when the app was first installed from the browser: "Self update is blocked by unknown source package".)
+     */
     private fun install(act: Activity, url: String, tag: String) {
         if (!act.packageManager.canRequestPackageInstalls()) {
             toast(act, "Allow JAY to install updates, then tap Install again")
@@ -88,19 +87,14 @@ object Updater {
         val app = act.applicationContext
         Thread {
             try {
-                val f = File(app.cacheDir, "update.apk")
-                download(url, f)
-                val pi = app.packageManager.packageInstaller
-                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-                val id = pi.createSession(params)
-                pi.openSession(id).use { s ->
-                    s.openWrite("jay.apk", 0, f.length()).use { out -> f.inputStream().use { it.copyTo(out) }; s.fsync(out) }
-                    val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                        (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-                    val cb = PendingIntent.getBroadcast(app, id, Intent(app, InstallResult::class.java), flags)
-                    s.commit(cb.intentSender)
+                download(url, ApkProvider.file(app))
+                Jay.log("Update v$tag downloaded — opening the installer")
+                act.runOnUiThread {
+                    val i = Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(ApkProvider.uri(app), "application/vnd.android.package-archive")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    try { act.startActivity(i) } catch (e: Exception) { toast(act, "Couldn't open the installer: ${e.message}") }
                 }
-                Jay.log("Update v$tag downloaded — waiting for confirmation")
             } catch (e: Exception) {
                 Jay.log("Update failed: ${e.message}")
                 act.runOnUiThread { toast(act, "Update failed: ${e.message}") }
@@ -108,22 +102,16 @@ object Updater {
         }.start()
     }
 
-    /** Receives the package installer's answer; shows the system "Update this app?" prompt when asked. */
-    class InstallResult : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            when (val st = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-                PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                    val confirm: Intent? = if (Build.VERSION.SDK_INT >= 33) {
-                        intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
-                    } else {
-                        @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
-                    }
-                    confirm?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                }
-                PackageInstaller.STATUS_SUCCESS -> Jay.log("Update installed")
-                else -> Jay.log("Update not installed ($st): ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
-            }
-        }
+    /** Called on launch: say so once after an update. */
+    fun announceIfUpdated(act: Activity) {
+        val sp = act.getSharedPreferences("jay", Context.MODE_PRIVATE)
+        val last = sp.getString("last_version", null)
+        val now = BuildConfig.VERSION_NAME
+        if (last == now) return
+        sp.edit().putString("last_version", now).apply()
+        if (last == null) return
+        Jay.log("Updated to v$now (was v$last)")
+        toast(act, "JAY updated to v$now")
     }
 
     private fun toast(c: Context, s: String) = Toast.makeText(c, s, Toast.LENGTH_LONG).show()
