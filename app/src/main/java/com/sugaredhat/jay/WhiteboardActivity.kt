@@ -31,7 +31,7 @@ class WhiteboardActivity : Activity() {
         val prefs = getSharedPreferences("boards", MODE_PRIVATE)
 
         board = DrawView(this).apply {
-            paper = BoardStore.paper(this@WhiteboardActivity, id)
+            paper = BoardStore.paper(this@WhiteboardActivity, this@WhiteboardActivity.id)
             penOnly = prefs.getBoolean("pen_only", false)
             color = prefs.getInt("color", DrawView.PALETTE[0])
             onChange = { dirty = true }
