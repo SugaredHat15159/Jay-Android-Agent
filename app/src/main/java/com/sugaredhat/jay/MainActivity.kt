@@ -42,7 +42,9 @@ import java.io.File
 class MainActivity : Activity() {
     private lateinit var content: FrameLayout
     private lateinit var railDot: View
-    private val railItems = LinkedHashMap<String, TextView>()
+    private val railItems = LinkedHashMap<String, LinearLayout>()
+    private lateinit var traceEmpty: TextView
+    private lateinit var boardsEmpty: TextView
     private var page = PAGE_HOME
     private val pages = HashMap<String, View>()
 
@@ -122,37 +124,47 @@ class MainActivity : Activity() {
         }
         railDot = View(this).apply { background = Ui.oval(Ui.OFF) }
         rail.addView(railDot, LinearLayout.LayoutParams(dp(22), dp(22)).apply { bottomMargin = dp(18) })
-        rail.addView(railItem(PAGE_HOME, "⌂", "Home"))
-        rail.addView(railItem(PAGE_DASH, "◎", "Dashboard"))
-        rail.addView(railItem(PAGE_TRACE, "▣", "Trace"))
-        rail.addView(railItem(PAGE_BOARDS, "✎", "Boards"))
+        rail.addView(railItem(PAGE_HOME, R.drawable.ic_nav_home, "Home"))
+        rail.addView(railItem(PAGE_DASH, R.drawable.ic_nav_dashboard, "Dashboard"))
+        rail.addView(railItem(PAGE_TRACE, R.drawable.ic_tile_trace, "Trace"))
+        rail.addView(railItem(PAGE_BOARDS, R.drawable.ic_tile_board, "Boards"))
         rail.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
-        rail.addView(railItem(null, "⚙", "Settings") { startActivity(Intent(this, SettingsActivity::class.java)) })
+        rail.addView(railItem(null, R.drawable.ic_nav_settings, "Settings") { startActivity(Intent(this, SettingsActivity::class.java)) })
         root.addView(rail, LinearLayout.LayoutParams(dp(92), MATCH_PARENT))
         content = FrameLayout(this)
         root.addView(content, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
         return root
     }
 
-    private fun railItem(id: String?, icon: String, label: String, onClick: (() -> Unit)? = null) = TextView(this).apply {
-        text = "$icon\n$label"
-        textSize = 12f
+    private fun railItem(id: String?, icon: Int, label: String, onClick: (() -> Unit)? = null) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
-        setTextColor(Ui.SUB)
         setPadding(0, dp(10), 0, dp(10))
         isClickable = true
         setOnClickListener { if (onClick != null) onClick() else show(id!!) }
-        layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(4) }
+        addView(ImageView(this@MainActivity).apply {
+            setImageResource(icon); setColorFilter(Ui.SUB)
+        }, LinearLayout.LayoutParams(dp(26), dp(26)))
+        addView(TextView(this@MainActivity).apply {
+            text = label; textSize = 12f; setTextColor(Ui.SUB); gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0)
+        })
+        layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            setMargins(dp(8), 0, dp(8), dp(6))
+        }
         if (id != null) railItems[id] = this
+    }
+
+    private fun styleRail(item: LinearLayout, on: Boolean) {
+        val tint = if (on) Color.WHITE else Ui.SUB
+        (item.getChildAt(0) as ImageView).setColorFilter(if (on) Jay.personaColor else tint)
+        (item.getChildAt(1) as TextView).setTextColor(tint)
+        item.background = if (on) Ui.rounded(Ui.CHIP, dp(14).toFloat()) else null
     }
 
     private fun show(id: String) {
         page = id
         getSharedPreferences("ui", MODE_PRIVATE).edit().putString("page", id).apply()
-        for ((k, v) in railItems) {
-            v.setTextColor(if (k == id) Color.WHITE else Ui.SUB)
-            v.setBackgroundColor(if (k == id) Ui.CHIP else Color.TRANSPARENT)
-        }
+        for ((k, v) in railItems) styleRail(v, k == id)
         val view = pages.getOrPut(id) {
             when (id) {
                 PAGE_DASH -> dashboardPage()
@@ -303,6 +315,9 @@ class MainActivity : Activity() {
             Ui.chip(this, "✕ Close") { JayService.overlay(this, JayService.OV_CLOSE) },
         ))
         col.addView(Ui.section(this, "Recent images — tap to trace, long-press to delete"))
+        traceEmpty = Ui.text(this, "Nothing yet. Images you put on the overlay (from a PC, the share menu or the buttons above) show up here.", 14f, Ui.SUB)
+            .apply { setPadding(0, dp(12), 0, 0) }
+        col.addView(traceEmpty)
         val adapter = FileGridAdapter(null)
         imageAdapter = adapter
         col.addView(grid(adapter, { f -> traceFile(f) }, { f, _ -> confirmDelete { f.delete(); refreshLists() } }),
@@ -322,6 +337,9 @@ class MainActivity : Activity() {
             Ui.chip(this, "✍ Draw over screen") { JayService.overlay(this, JayService.OV_BOARD) },
         ))
         col.addView(Ui.section(this, "Saved boards — tap to open, long-press for more"))
+        boardsEmpty = Ui.text(this, "No boards yet. Start one with \"New board\" — it saves itself.", 14f, Ui.SUB)
+            .apply { setPadding(0, dp(12), 0, 0) }
+        col.addView(boardsEmpty)
         val adapter = FileGridAdapter { f -> BoardStore.paper(this, BoardStore.idOf(f)) }
         boardAdapter = adapter
         col.addView(grid(adapter, { f -> openBoard(f) }, { f, v -> boardMenu(f, v) }),
@@ -421,6 +439,7 @@ class MainActivity : Activity() {
 
     // ── refresh ───────────────────────────────────────────────────────────────
     private fun renderState() {
+        railItems[page]?.let { styleRail(it, true) }
         val col = if (Jay.connected) Jay.personaColor else Ui.OFF
         (railDot.background as GradientDrawable).setColor(col)
         if (!::homeOrb.isInitialized) return
@@ -442,6 +461,8 @@ class MainActivity : Activity() {
         val boards = BoardStore.list(this)
         imageAdapter?.files = images
         boardAdapter?.files = boards
+        if (::traceEmpty.isInitialized) traceEmpty.visibility = if (images.isEmpty()) View.VISIBLE else View.GONE
+        if (::boardsEmpty.isInitialized) boardsEmpty.visibility = if (boards.isEmpty()) View.VISIBLE else View.GONE
         if (!::homeRecentImages.isInitialized) return
         fill(homeRecentImages, images.take(12), false, "Images you trace show up here") { traceFile(it) }
         fill(homeRecentBoards, boards.take(12), true, "Your saved boards show up here") { openBoard(it) }

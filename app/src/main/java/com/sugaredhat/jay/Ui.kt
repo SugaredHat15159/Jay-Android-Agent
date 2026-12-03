@@ -101,9 +101,24 @@ object Ui {
         layoutParams = LinearLayout.LayoutParams(dp(ctx, sizeDp), dp(ctx, sizeDp)).apply { marginEnd = dp(ctx, 8); topMargin = dp(ctx, 8) }
     }
 
-    /** Mark the selected chip in a group. */
+    /** Highlight the selected chip in a group with the persona colour. */
     fun select(chips: List<View>, selected: View) {
-        for (c in chips) c.alpha = if (c == selected) 1f else 0.55f
+        for (c in chips) setChipOn(c, c == selected)
+    }
+
+    fun setChipOn(c: View, on: Boolean) {
+        c.alpha = 1f
+        c.background = ripple(rounded(if (on) Jay.personaColor else CHIP, dp(c.context, 18).toFloat()))
+    }
+
+    /** Ring the selected colour swatch. */
+    fun selectSwatch(swatches: List<View>, selected: View?) {
+        for (v in swatches) {
+            val on = v == selected
+            (v.background as? GradientDrawable)?.setStroke(
+                dp(v.context, if (on) 4 else 2), if (on) Color.WHITE else Color.parseColor("#55ffffff"),
+            )
+        }
     }
 }
 
@@ -145,26 +160,36 @@ object Thumbs {
 class FloatingControls(private val ctx: Context, private val wm: WindowManager, private val key: String, private val defaultY: Int) {
     private val prefs = ctx.getSharedPreferences("overlay", Context.MODE_PRIVATE)
     val root = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-    val dot = TextView(ctx)
+    val dot = ImageView(ctx)
     val panel = LinearLayout(ctx)
+    private val header = TextView(ctx)
     var onLongPress: (() -> Unit)? = null
+    /** While [locked], a tap calls this (unlock) instead of opening the panel. */
+    var onTapWhenLocked: (() -> Unit)? = null
+    var locked = false
     private var params: WindowManager.LayoutParams? = null
 
     init {
         dot.apply {
-            gravity = Gravity.CENTER; textSize = 20f; setTextColor(Color.WHITE)
-            background = Ui.oval(Jay.personaColor); elevation = Ui.dp(ctx, 4).toFloat()
+            val pad = Ui.dp(ctx, 14)
+            setPadding(pad, pad, pad, pad)
+            background = Ui.oval(Jay.personaColor); elevation = Ui.dp(ctx, 6).toFloat()
         }
-        root.addView(dot, LinearLayout.LayoutParams(Ui.dp(ctx, 52), Ui.dp(ctx, 52)))
+        root.addView(dot, LinearLayout.LayoutParams(Ui.dp(ctx, 54), Ui.dp(ctx, 54)))
         panel.apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(Ui.dp(ctx, 14), Ui.dp(ctx, 8), Ui.dp(ctx, 14), Ui.dp(ctx, 12))
-            background = Ui.rounded(Color.parseColor("#ee151821"), Ui.dp(ctx, 14).toFloat())
+            setPadding(Ui.dp(ctx, 16), Ui.dp(ctx, 10), Ui.dp(ctx, 16), Ui.dp(ctx, 14))
+            background = Ui.rounded(Color.parseColor("#f2151821"), Ui.dp(ctx, 16).toFloat())
+            elevation = Ui.dp(ctx, 8).toFloat()
             visibility = View.GONE
         }
-        root.addView(panel, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = Ui.dp(ctx, 6) })
+        header.apply { textSize = 13f; setTextColor(Ui.SUB); letterSpacing = 0.08f }
+        panel.addView(header)
+        root.addView(panel, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = Ui.dp(ctx, 8) })
         dot.setOnTouchListener(Drag())
     }
+
+    fun setTitle(s: String) { header.text = s.uppercase() }
 
     fun attach() {
         if (params != null) return
@@ -174,7 +199,8 @@ class FloatingControls(private val ctx: Context, private val wm: WindowManager, 
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = prefs.getInt("${key}_x", Ui.dp(ctx, 16)); y = prefs.getInt("${key}_y", defaultY)
+            x = prefs.getInt("${key}_x", ctx.resources.displayMetrics.widthPixels - Ui.dp(ctx, 80))
+            y = prefs.getInt("${key}_y", defaultY)
         }
         wm.addView(root, p)
         params = p
@@ -187,8 +213,8 @@ class FloatingControls(private val ctx: Context, private val wm: WindowManager, 
         panel.visibility = View.GONE
     }
 
-    fun setDot(text: String, color: Int) {
-        dot.text = text
+    fun setDot(icon: Int, color: Int) {
+        dot.setImageResource(icon)
         (dot.background as GradientDrawable).setColor(color)
     }
 
@@ -219,6 +245,7 @@ class FloatingControls(private val ctx: Context, private val wm: WindowManager, 
                 MotionEvent.ACTION_UP -> when {
                     moved -> prefs.edit().putInt("${key}_x", p.x).putInt("${key}_y", p.y).apply()
                     e.eventTime - downAt > ViewConfiguration.getLongPressTimeout() && onLongPress != null -> onLongPress?.invoke()
+                    locked && onTapWhenLocked != null -> onTapWhenLocked?.invoke()
                     else -> panel.visibility = if (panel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
                 }
             }

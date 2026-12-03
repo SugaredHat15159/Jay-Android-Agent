@@ -21,6 +21,7 @@ class WhiteboardActivity : Activity() {
     private lateinit var id: String
     private val toolChips = ArrayList<TextView>()
     private val sizeChips = ArrayList<TextView>()
+    private val swatches = ArrayList<View>()
     private lateinit var paperChip: TextView
     private lateinit var penOnlyChip: TextView
     private var dirty = false
@@ -47,6 +48,8 @@ class WhiteboardActivity : Activity() {
         setContentView(root)
         Ui.select(toolChips, toolChips[0])
         Ui.select(sizeChips, sizeChips[1])
+        Ui.selectSwatch(swatches, swatches.getOrNull(DrawView.PALETTE.indexOf(board.color)))
+        Ui.setChipOn(penOnlyChip, board.penOnly)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -82,11 +85,12 @@ class WhiteboardActivity : Activity() {
         tool("⌫ Eraser", DrawView.Tool.ERASER)
 
         bar.addView(gap())
-        for (c in DrawView.PALETTE) bar.addView(Ui.swatch(this, c) {
+        for (c in DrawView.PALETTE) bar.addView(Ui.swatch(this, c) { sw ->
+            Ui.selectSwatch(swatches, sw)
             board.color = c
             prefs.edit().putInt("color", c).apply()
             if (board.tool == DrawView.Tool.ERASER) { board.tool = DrawView.Tool.PEN; Ui.select(toolChips, toolChips[0]) }
-        })
+        }.also { swatches += it })
 
         bar.addView(gap())
         val d = resources.displayMetrics.density
@@ -108,8 +112,8 @@ class WhiteboardActivity : Activity() {
         penOnlyChip = Ui.chip(this, "Pen only") {
             board.penOnly = !board.penOnly
             prefs.edit().putBoolean("pen_only", board.penOnly).apply()
-            penOnlyChip.alpha = if (board.penOnly) 1f else 0.55f
-        }.apply { alpha = if (board.penOnly) 1f else 0.55f }
+            Ui.setChipOn(penOnlyChip, board.penOnly)
+        }
         bar.addView(penOnlyChip)
 
         bar.addView(gap())

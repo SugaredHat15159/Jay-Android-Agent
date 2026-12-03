@@ -25,6 +25,8 @@ class BoardOverlay(private val ctx: Context) {
     private var params: WindowManager.LayoutParams? = null
     private val controls = FloatingControls(ctx, wm, "board_bubble", Ui.dp(ctx, 220))
     private val toolChips = ArrayList<TextView>()
+    private val sizeChips = ArrayList<TextView>()
+    private val swatches = ArrayList<View>()
     private lateinit var lockButton: TextView
     private var id = BoardStore.newId()
 
@@ -66,6 +68,8 @@ class BoardOverlay(private val ctx: Context) {
         controls.attach()
         setLocked(false)
         Ui.select(toolChips, toolChips[0])
+        Ui.select(sizeChips, sizeChips[1])
+        Ui.selectSwatch(swatches, swatches[2])
         Jay.boardOn = true; Jay.changed()
         return "whiteboard open — draw on the screen"
     }
@@ -89,8 +93,11 @@ class BoardOverlay(private val ctx: Context) {
         p.alpha = if (want) min(1f, TraceOverlay.maxPassThrough(ctx)) else 1f
         view?.let { wm.updateViewLayout(it, p) }
         if (want) controls.hidePanel()
-        controls.setDot(if (locked) "🔒" else "✎", if (locked) Color.parseColor("#cc3a3f4b") else Jay.personaColor)
+        controls.locked = locked
+        controls.setDot(if (locked) R.drawable.ic_lock else R.drawable.ic_tile_board,
+            if (locked) Color.parseColor("#cc3a3f4b") else Jay.personaColor)
         lockButton.text = if (locked) "Unlock" else "Lock"
+        Ui.setChipOn(lockButton, locked)
     }
 
     private fun save(quiet: Boolean) {
@@ -107,6 +114,8 @@ class BoardOverlay(private val ctx: Context) {
 
     private fun buildPanel() {
         controls.onLongPress = { setLocked(!locked) }
+        controls.onTapWhenLocked = { setLocked(false); controls.panel.visibility = View.VISIBLE }
+        controls.setTitle("Draw over screen")
         val tools = controls.addRow()
         fun tool(label: String, t: DrawView.Tool) = Ui.chip(ctx, label) { c ->
             view?.tool = t; Ui.select(toolChips, c)
@@ -117,13 +126,20 @@ class BoardOverlay(private val ctx: Context) {
         tools.addView(Ui.chip(ctx, "Pen only") { c ->
             val v = view ?: return@chip
             v.penOnly = !v.penOnly
-            c.alpha = if (v.penOnly) 1f else 0.55f
-        }.apply { alpha = 0.55f })
+            Ui.setChipOn(c, v.penOnly)
+        })
+
+        val sizes = controls.addRow()
+        val d = ctx.resources.displayMetrics.density
+        for ((label, px) in listOf("S" to 2f, "M" to 4f, "L" to 8f, "XL" to 16f)) {
+            Ui.chip(ctx, label) { c -> view?.size = px * d; Ui.select(sizeChips, c) }.also { sizeChips += it; sizes.addView(it) }
+        }
 
         val colors = controls.addRow()
-        for (c in DrawView.PALETTE) colors.addView(Ui.swatch(ctx, c) {
+        for (c in DrawView.PALETTE) colors.addView(Ui.swatch(ctx, c) { sw ->
+            Ui.selectSwatch(swatches, sw)
             view?.let { v -> v.color = c; if (v.tool == DrawView.Tool.ERASER) { v.tool = DrawView.Tool.PEN; Ui.select(toolChips, toolChips[0]) } }
-        })
+        }.also { swatches += it })
 
         val actions = controls.addRow()
         actions.addView(Ui.chip(ctx, "Undo") { view?.undo() })

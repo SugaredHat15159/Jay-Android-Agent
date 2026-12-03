@@ -150,8 +150,10 @@ class TraceOverlay(private val ctx: Context) {
     // ── control bubble ────────────────────────────────────────────────────────
     private fun buildPanel() {
         controls.onLongPress = { setLocked(!locked) }
+        controls.onTapWhenLocked = { setLocked(false); controls.panel.visibility = View.VISIBLE }
+        controls.setTitle("Tracing overlay")
         val panel = controls.panel
-        seekLabel = TextView(ctx).apply { setTextColor(Color.parseColor("#c9ced8")); textSize = 13f }
+        seekLabel = TextView(ctx).apply { setTextColor(Color.parseColor("#c9ced8")); textSize = 14f; setPadding(0, Ui.dp(ctx, 8), 0, 0) }
         panel.addView(seekLabel)
         seek = SeekBar(ctx).apply {
             max = 100
@@ -179,8 +181,11 @@ class TraceOverlay(private val ctx: Context) {
     }
 
     private fun renderBubble() {
-        controls.setDot(if (locked) "🔒" else "▣", if (locked) Color.parseColor("#cc3a3f4b") else Jay.personaColor)
+        controls.locked = locked
+        controls.setDot(if (locked) R.drawable.ic_lock else R.drawable.ic_tile_trace,
+            if (locked) Color.parseColor("#cc3a3f4b") else Jay.personaColor)
         lockButton.text = if (locked) "Unlock" else "Lock"
+        Ui.setChipOn(lockButton, locked)
     }
 
     // ── helpers ───────────────────────────────────────────────────────────────
